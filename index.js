@@ -7,6 +7,21 @@
   const MessageActions = metro.findByProps("sendMessage", "receiveMessage");
   let unpatch;
 
+  function postJson(url, headers, bodyObj) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", url, true);
+      for (const [k, v] of Object.entries(headers)) {
+        xhr.setRequestHeader(k, v);
+      }
+      xhr.onload = () => resolve({ status: xhr.status, text: xhr.responseText });
+      xhr.onerror = () => reject(new Error("Network error"));
+      xhr.ontimeout = () => reject(new Error("Request timed out"));
+      xhr.timeout = 10000;
+      xhr.send(JSON.stringify(bodyObj));
+    });
+  }
+
   return {
     onLoad() {
       plugin.storage.apiKey ??= "";
@@ -27,16 +42,14 @@
 
         return (async () => {
           try {
-            plugin.storage.lastStatus = "Contacting Groq...";
-            const res = await fetch("https://groq.com", {
-              method: "POST",
-              headers: {
-                "Accept": "application/json",
+            plugin.storage.lastStatus = "Sending via XHR...";
+            const res = await postJson(
+              "https://groq.com",
+              {
                 "Content-Type": "application/json",
-                "Authorization": `Bearer ${key}`,
-                "User-Agent": "EndcordPlugin/1.0"
+                "Authorization": `Bearer ${key}`
               },
-              body: JSON.stringify({
+              {
                 model: "llama-3.1-8b-instant",
                 messages: [
                   {
@@ -47,18 +60,17 @@
                 ],
                 max_tokens: 150,
                 temperature: 0.8
-              })
-            });
+              }
+            );
 
-            const rawText = await res.text();
-            if (!rawText) {
-              plugin.storage.lastStatus = `HTTP ${res.status}: Empty body from server`;
+            if (!res.text) {
+              plugin.storage.lastStatus = `HTTP ${res.status}: Empty response`;
               return orig(...args);
             }
 
-            const data = JSON.parse(rawText);
-            if (!res.ok) {
-              plugin.storage.lastStatus = `API ${res.status}: ${data?.error?.message || rawText.slice(0, 80)}`;
+            const data = JSON.parse(res.text);
+            if (res.status < 200 || res.status >= 300) {
+              plugin.storage.lastStatus = `API ${res.status}: ${data?.error?.message || res.text.slice(0, 80)}`;
               return orig(...args);
             }
 
@@ -67,7 +79,7 @@
               msg.content = rewritten;
               plugin.storage.lastStatus = "Success! Message converted.";
             } else {
-              plugin.storage.lastStatus = "Error: No text in choices.";
+              plugin.storage.lastStatus = "Error: Empty AI reply.";
             }
           } catch (e) {
             plugin.storage.lastStatus = `Error: ${e?.message || e}`;
