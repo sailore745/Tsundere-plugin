@@ -11,7 +11,7 @@
     onLoad() {
       plugin.storage.apiKey ??= "";
       plugin.storage.enabled ??= true;
-      plugin.storage.lastStatus ??= "Ready (no messages sent yet)";
+      plugin.storage.lastStatus ??= "Ready";
 
       unpatch = patcher.instead("sendMessage", MessageActions, (args, orig) => {
         const msg = args?.[1];
@@ -27,12 +27,14 @@
 
         return (async () => {
           try {
-            plugin.storage.lastStatus = "Sending to Groq...";
+            plugin.storage.lastStatus = "Contacting Groq...";
             const res = await fetch("https://groq.com", {
               method: "POST",
               headers: {
+                "Accept": "application/json",
                 "Content-Type": "application/json",
-                "Authorization": `Bearer ${key}`
+                "Authorization": `Bearer ${key}`,
+                "User-Agent": "EndcordPlugin/1.0"
               },
               body: JSON.stringify({
                 model: "llama-3.1-8b-instant",
@@ -48,21 +50,27 @@
               })
             });
 
-            const data = await res.json();
+            const rawText = await res.text();
+            if (!rawText) {
+              plugin.storage.lastStatus = `HTTP ${res.status}: Empty body from server`;
+              return orig(...args);
+            }
+
+            const data = JSON.parse(rawText);
             if (!res.ok) {
-              plugin.storage.lastStatus = `API Error ${res.status}: ${data?.error?.message || "Unknown"}`;
+              plugin.storage.lastStatus = `API ${res.status}: ${data?.error?.message || rawText.slice(0, 80)}`;
               return orig(...args);
             }
 
             const rewritten = data?.choices?.[0]?.message?.content?.trim();
             if (rewritten) {
               msg.content = rewritten;
-              plugin.storage.lastStatus = "Success! Last message converted.";
+              plugin.storage.lastStatus = "Success! Message converted.";
             } else {
-              plugin.storage.lastStatus = "Error: Empty reply from Groq.";
+              plugin.storage.lastStatus = "Error: No text in choices.";
             }
           } catch (e) {
-            plugin.storage.lastStatus = `Fetch Error: ${e?.message || e}`;
+            plugin.storage.lastStatus = `Error: ${e?.message || e}`;
           }
 
           return orig(...args);
