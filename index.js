@@ -7,21 +7,6 @@
   const MessageActions = metro.findByProps("sendMessage", "receiveMessage");
   let unpatch;
 
-  function postJson(url, headers, bodyObj) {
-    return new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open("POST", url, true);
-      for (const [k, v] of Object.entries(headers)) {
-        xhr.setRequestHeader(k, v);
-      }
-      xhr.onload = () => resolve({ status: xhr.status, text: xhr.responseText });
-      xhr.onerror = () => reject(new Error("Network error"));
-      xhr.ontimeout = () => reject(new Error("Request timed out"));
-      xhr.timeout = 10000;
-      xhr.send(JSON.stringify(bodyObj));
-    });
-  }
-
   return {
     onLoad() {
       plugin.storage.apiKey ??= "";
@@ -36,50 +21,56 @@
 
         const key = String(plugin.storage.apiKey || "").trim();
         if (!key) {
-          plugin.storage.lastStatus = "Error: API key is empty!";
+          plugin.storage.lastStatus = "Error: Gemini API key is empty!";
           return orig(...args);
         }
 
         return (async () => {
           try {
-            plugin.storage.lastStatus = "Sending via XHR...";
-            const res = await postJson(
-              "https://groq.com",
-              {
-                "Content-Type": "application/json",
-                "Authorization": `Bearer ${key}`
-              },
-              {
-                model: "llama-3.1-8b-instant",
-                messages: [
+            plugin.storage.lastStatus = "Sending to Gemini...";
+            const url = `https://googleapis.com{encodeURIComponent(key)}`;
+            const res = await fetch(url, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                systemInstruction: {
+                  parts: [
+                    {
+                      text: "Rewrite the user's message in a classic anime tsundere style (flustered, proud, defensive, secretly caring, occasional 'hmph' or 'b-baka'). Keep the original meaning. Output ONLY the rewritten message."
+                    }
+                  ]
+                },
+                contents: [
                   {
-                    role: "system",
-                    content: "Rewrite the user's message in a classic anime tsundere style (flustered, proud, defensive, secretly caring, occasional 'hmph' or 'b-baka'). Keep the original meaning. Output ONLY the rewritten message."
-                  },
-                  { role: "user", content: msg.content }
+                    role: "user",
+                    parts: [{ text: msg.content }]
+                  }
                 ],
-                max_tokens: 150,
-                temperature: 0.8
-              }
-            );
+                generationConfig: {
+                  maxOutputTokens: 150,
+                  temperature: 0.8
+                }
+              })
+            });
 
-            if (!res.text) {
+            const rawText = await res.text();
+            if (!rawText) {
               plugin.storage.lastStatus = `HTTP ${res.status}: Empty response`;
               return orig(...args);
             }
 
-            const data = JSON.parse(res.text);
-            if (res.status < 200 || res.status >= 300) {
-              plugin.storage.lastStatus = `API ${res.status}: ${data?.error?.message || res.text.slice(0, 80)}`;
+            const data = JSON.parse(rawText);
+            if (!res.ok) {
+              plugin.storage.lastStatus = `API ${res.status}: ${data?.error?.message || rawText.slice(0, 80)}`;
               return orig(...args);
             }
 
-            const rewritten = data?.choices?.[0]?.message?.content?.trim();
+            const rewritten = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
             if (rewritten) {
               msg.content = rewritten;
               plugin.storage.lastStatus = "Success! Message converted.";
             } else {
-              plugin.storage.lastStatus = "Error: Empty AI reply.";
+              plugin.storage.lastStatus = "Error: Empty reply from Gemini.";
             }
           } catch (e) {
             plugin.storage.lastStatus = `Error: ${e?.message || e}`;
@@ -111,8 +102,8 @@
             }
           }),
           React.createElement(FormInput, {
-            title: "Groq API Key",
-            placeholder: "gsk_...",
+            title: "Gemini API Key",
+            placeholder: "AIza...",
             value: String(plugin.storage.apiKey || ""),
             onChange: (v) => {
               const val = typeof v === "string" ? v : v?.nativeEvent?.text ?? "";
