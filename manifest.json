@@ -10,5 +10,6 @@
   "main": "index.js",
   "vendetta": {
     "icon": "ic_chat_bubble_24px"
-  }
+  },
+  "hash": "tsundere-ai-v1"
 }
